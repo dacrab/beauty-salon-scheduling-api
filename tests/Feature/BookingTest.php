@@ -21,13 +21,14 @@ class BookingTest extends TestCase
 
         config(['salon.api_token' => self::TOKEN]);
         $this->seed();
+        $this->withToken(self::TOKEN);
     }
 
     public function test_list_slots(): void
     {
         [$service, $specialist] = $this->bookablePair();
 
-        $this->withToken(self::TOKEN)->getJson($this->slotsUrl($service, $specialist))
+        $this->getJson($this->slotsUrl($service, $specialist))
             ->assertOk()
             ->assertJsonStructure(['data']);
     }
@@ -36,12 +37,14 @@ class BookingTest extends TestCase
     {
         [$service, $specialist] = $this->bookablePair();
 
-        $this->getJson($this->slotsUrl($service, $specialist))->assertUnauthorized();
+        $this->flushHeaders()
+            ->getJson($this->slotsUrl($service, $specialist))
+            ->assertUnauthorized();
     }
 
     public function test_list_slots_validates_required_parameters(): void
     {
-        $this->withToken(self::TOKEN)->getJson('/api/slots')
+        $this->getJson('/api/slots')
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['date', 'service_id', 'specialist_id']);
     }
@@ -51,7 +54,7 @@ class BookingTest extends TestCase
         [$service] = $this->bookablePair();
         $specialistWithoutHaircut = Specialist::where('name', 'Specialist C')->first();
 
-        $this->withToken(self::TOKEN)->getJson($this->slotsUrl($service, $specialistWithoutHaircut))
+        $this->getJson($this->slotsUrl($service, $specialistWithoutHaircut))
             ->assertUnprocessable()
             ->assertJson(['message' => 'Specialist does not provide this service']);
     }
@@ -61,7 +64,7 @@ class BookingTest extends TestCase
         [$service, $specialist] = $this->bookablePair();
         $start = $this->firstAvailableStart($service, $specialist);
 
-        $bookRes = $this->withToken(self::TOKEN)->postJson('/api/book', [
+        $bookRes = $this->postJson('/api/book', [
             'date' => now()->toDateString(),
             'service_id' => $service->id,
             'specialist_id' => $specialist->id,
@@ -73,8 +76,7 @@ class BookingTest extends TestCase
 
         $appointmentId = $bookRes->json('data.id');
 
-        $this->withToken(self::TOKEN)
-            ->deleteJson("/api/appointments/{$appointmentId}")
+        $this->deleteJson("/api/appointments/{$appointmentId}")
             ->assertOk()
             ->assertJson(['message' => 'Canceled']);
         $this->assertTrue(Appointment::find($appointmentId)->canceled);
@@ -90,8 +92,8 @@ class BookingTest extends TestCase
             'start_time' => $this->firstAvailableStart($service, $specialist),
         ];
 
-        $this->withToken(self::TOKEN)->postJson('/api/book', $payload)->assertCreated();
-        $this->withToken(self::TOKEN)->postJson('/api/book', $payload)
+        $this->postJson('/api/book', $payload)->assertCreated();
+        $this->postJson('/api/book', $payload)
             ->assertConflict()
             ->assertJson(['message' => 'Slot is no longer available']);
     }
@@ -100,7 +102,7 @@ class BookingTest extends TestCase
     {
         [$service, $specialist] = $this->bookablePair();
 
-        $this->withToken(self::TOKEN)->postJson('/api/book', [
+        $this->postJson('/api/book', [
             'date' => now()->toDateString(),
             'service_id' => $service->id,
             'specialist_id' => $specialist->id,
@@ -114,7 +116,7 @@ class BookingTest extends TestCase
         [$service, $specialist] = $this->bookablePair();
         $initialSlots = $this->listSlots($service, $specialist);
 
-        $appointmentId = $this->withToken(self::TOKEN)->postJson('/api/book', [
+        $appointmentId = $this->postJson('/api/book', [
             'date' => now()->toDateString(),
             'service_id' => $service->id,
             'specialist_id' => $specialist->id,
@@ -123,7 +125,7 @@ class BookingTest extends TestCase
 
         $this->assertLessThan(count($initialSlots), count($this->listSlots($service, $specialist)));
 
-        $this->withToken(self::TOKEN)->deleteJson("/api/appointments/{$appointmentId}");
+        $this->deleteJson("/api/appointments/{$appointmentId}");
 
         $this->assertCount(count($initialSlots), $this->listSlots($service, $specialist));
     }
@@ -147,7 +149,7 @@ class BookingTest extends TestCase
 
     private function listSlots(Service $service, Specialist $specialist): array
     {
-        $response = $this->withToken(self::TOKEN)->getJson($this->slotsUrl($service, $specialist));
+        $response = $this->getJson($this->slotsUrl($service, $specialist));
         $response->assertOk();
 
         return $response->json('data');

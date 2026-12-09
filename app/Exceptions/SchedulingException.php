@@ -5,15 +5,30 @@ namespace App\Exceptions;
 use Exception;
 use Illuminate\Http\JsonResponse;
 
-abstract class SchedulingException extends Exception
+class SchedulingException extends Exception
 {
-    abstract public function getStatusCode(): int;
+    public function __construct(string $message, private readonly int $status)
+    {
+        parent::__construct($message);
+    }
+
+    public static function outsideWorkingHours(): self
+    {
+        return new self('Appointment time is outside working hours', 422);
+    }
+
+    public static function slotUnavailable(): self
+    {
+        return new self('Slot is no longer available', 409);
+    }
+
+    public static function serviceNotProvided(): self
+    {
+        return new self('Specialist does not provide this service', 422);
+    }
 
     public function render(): JsonResponse
     {
-        return response()->json(
-            ['message' => $this->getMessage()],
-            $this->getStatusCode()
-        );
+        return response()->json(['message' => $this->getMessage()], $this->status);
     }
 }

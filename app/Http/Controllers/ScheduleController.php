@@ -2,187 +2,60 @@
 
 namespace App\Http\Controllers;
 
-use App\Exceptions\SpecialistCannotProvideServiceException;
+use App\Exceptions\SchedulingException;
 use App\Http\Requests\BookAppointmentRequest;
-use App\Http\Requests\ListSlotsRequest;
+use App\Http\Requests\ScheduleRequest;
 use App\Http\Resources\AppointmentResource;
 use App\Models\Appointment;
 use App\Models\Service;
 use App\Models\Specialist;
 use App\Services\SchedulingService;
-use Carbon\Carbon;
+use App\Support\Schedule;
 use Illuminate\Http\JsonResponse;
-use OpenApi\Attributes as OA;
 
-class ScheduleController extends Controller
+class ScheduleController
 {
-    public function __construct(
-        private readonly SchedulingService $schedulingService
-    ) {}
+    public function __construct(private readonly SchedulingService $scheduling) {}
 
-    #[OA\Get(
-        path: '/slots',
-        summary: 'List available appointment slots',
-        description: 'Returns all available time slots for a given service and specialist on a specific date. Slots are calculated based on working hours (09:00-18:00) and existing appointments.',
-        tags: ['Slots'],
-        security: [['bearerAuth' => []]],
-        parameters: [
-            new OA\Parameter(
-                name: 'date',
-                in: 'query',
-                required: true,
-                description: 'Date to check availability (YYYY-MM-DD format)',
-                schema: new OA\Schema(type: 'string', format: 'date', example: '2024-12-15')
-            ),
-            new OA\Parameter(
-                name: 'service_id',
-                in: 'query',
-                required: true,
-                description: 'ID of the service',
-                schema: new OA\Schema(type: 'integer', example: 1)
-            ),
-            new OA\Parameter(
-                name: 'specialist_id',
-                in: 'query',
-                required: true,
-                description: 'ID of the specialist',
-                schema: new OA\Schema(type: 'integer', example: 1)
-            ),
-        ],
-        responses: [
-            new OA\Response(
-                response: 200,
-                description: 'List of available slots',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(
-                            property: 'data',
-                            type: 'array',
-                            items: new OA\Items(
-                                properties: [
-                                    new OA\Property(property: 'specialist_id', type: 'integer', example: 1),
-                                    new OA\Property(property: 'start_time', type: 'string', format: 'date-time', example: '2024-12-15T09:00:00+00:00'),
-                                    new OA\Property(property: 'end_time', type: 'string', format: 'date-time', example: '2024-12-15T09:50:00+00:00'),
-                                ]
-                            )
-                        ),
-                    ]
-                )
-            ),
-            new OA\Response(response: 401, description: 'Unauthorized - Invalid or missing token'),
-            new OA\Response(response: 422, description: 'Validation error'),
-        ]
-    )]
-    public function listSlots(ListSlotsRequest $request): JsonResponse
+    public function listSlots(ScheduleRequest $request): JsonResponse
     {
-        $service = Service::findOrFail($request->validated('service_id'));
-        $specialist = Specialist::findOrFail($request->validated('specialist_id'));
+        [$service, $specialist] = $this->resolve($request);
 
-        if (! $this->schedulingService->canSpecialistProvideService($specialist, $service)) {
-            throw new SpecialistCannotProvideServiceException;
-        }
-
-        $slots = $this->schedulingService->getAvailableSlots($specialist, $service, Carbon::parse($request->validated('date')));
-
-        return response()->json(['data' => $slots]);
+        return response()->json([
+            'data' => $this->scheduling->getAvailableSlots(
+                $specialist,
+                $service,
+                Schedule::date($request->validated('date'))
+            ),
+        ]);
     }
 
-    #[OA\Post(
-        path: '/book',
-        summary: 'Book an appointment',
-        description: 'Creates a new appointment for a given specialist, service, and time slot. The slot must be available and within working hours.',
-        tags: ['Appointments'],
-        security: [['bearerAuth' => []]],
-        requestBody: new OA\RequestBody(
-            required: true,
-            content: new OA\JsonContent(
-                required: ['date', 'service_id', 'specialist_id', 'start_time'],
-                properties: [
-                    new OA\Property(property: 'date', type: 'string', format: 'date', example: '2024-12-15', description: 'Appointment date'),
-                    new OA\Property(property: 'service_id', type: 'integer', example: 1, description: 'ID of the service'),
-                    new OA\Property(property: 'specialist_id', type: 'integer', example: 1, description: 'ID of the specialist'),
-                    new OA\Property(property: 'start_time', type: 'string', example: '09:00', description: 'Start time (HH:MM format)'),
-                ]
-            )
-        ),
-        responses: [
-            new OA\Response(
-                response: 201,
-                description: 'Appointment created successfully',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(
-                            property: 'data',
-                            type: 'object',
-                            properties: [
-                                new OA\Property(property: 'id', type: 'integer', example: 1),
-                                new OA\Property(property: 'specialist_id', type: 'integer', example: 1),
-                                new OA\Property(property: 'service_id', type: 'integer', example: 1),
-                                new OA\Property(property: 'start_at', type: 'string', format: 'date-time'),
-                                new OA\Property(property: 'end_at', type: 'string', format: 'date-time'),
-                                new OA\Property(property: 'canceled', type: 'boolean', example: false),
-                            ]
-                        ),
-                    ]
-                )
-            ),
-            new OA\Response(response: 401, description: 'Unauthorized - Invalid or missing token'),
-            new OA\Response(response: 409, description: 'Conflict - Slot no longer available'),
-            new OA\Response(response: 422, description: 'Validation error or outside working hours'),
-        ]
-    )]
     public function book(BookAppointmentRequest $request): JsonResponse
     {
+        [$service, $specialist] = $this->resolve($request);
+
+        $start = Schedule::at($request->validated('date'), $request->validated('start_time'));
+        $appointment = $this->scheduling->book($specialist, $service, $start);
+
+        return (new AppointmentResource($appointment))->response()->setStatusCode(201);
+    }
+
+    public function cancel(Appointment $appointment): JsonResponse
+    {
+        $this->scheduling->cancel($appointment);
+
+        return response()->json(['message' => 'Canceled']);
+    }
+
+    private function resolve(ScheduleRequest $request): array
+    {
         $service = Service::findOrFail($request->validated('service_id'));
         $specialist = Specialist::findOrFail($request->validated('specialist_id'));
 
-        if (! $this->schedulingService->canSpecialistProvideService($specialist, $service)) {
-            throw new SpecialistCannotProvideServiceException;
+        if (! $this->scheduling->canProvide($specialist, $service)) {
+            throw SchedulingException::serviceNotProvided();
         }
 
-        $date = Carbon::parse($request->validated('date'));
-        $start = Carbon::parse($date->toDateString().' '.$request->validated('start_time'));
-
-        $appointment = $this->schedulingService->book($specialist, $service, $start);
-
-        return (new AppointmentResource($appointment))
-            ->response()
-            ->setStatusCode(201);
-    }
-
-    #[OA\Delete(
-        path: '/appointments/{appointment}',
-        summary: 'Cancel an appointment',
-        description: 'Cancels an existing appointment by marking it as canceled. The slot becomes available for future bookings.',
-        tags: ['Appointments'],
-        security: [['bearerAuth' => []]],
-        parameters: [
-            new OA\Parameter(
-                name: 'appointment',
-                in: 'path',
-                required: true,
-                description: 'Appointment ID',
-                schema: new OA\Schema(type: 'integer', example: 1)
-            ),
-        ],
-        responses: [
-            new OA\Response(
-                response: 200,
-                description: 'Appointment canceled successfully',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(property: 'message', type: 'string', example: 'Canceled'),
-                    ]
-                )
-            ),
-            new OA\Response(response: 401, description: 'Unauthorized - Invalid or missing token'),
-            new OA\Response(response: 404, description: 'Appointment not found'),
-        ]
-    )]
-    public function cancel(Appointment $appointment): JsonResponse
-    {
-        $this->schedulingService->cancel($appointment);
-
-        return response()->json(['message' => 'Canceled']);
+        return [$service, $specialist];
     }
 }

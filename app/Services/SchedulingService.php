@@ -2,11 +2,11 @@
 
 namespace App\Services;
 
-use App\Exceptions\OutsideWorkingHoursException;
-use App\Exceptions\SlotNotAvailableException;
+use App\Exceptions\SchedulingException;
 use App\Models\Appointment;
 use App\Models\Service;
 use App\Models\Specialist;
+use App\Support\Schedule;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -14,21 +14,16 @@ class SchedulingService
 {
     public function getAvailableSlots(Specialist $specialist, Service $service, Carbon $date): array
     {
-        $workStart = $this->workStart($date);
-        $workEnd = $this->workEnd($date);
-        $slotStep = (int) config('salon.slot_step_minutes');
-
-        $busy = Appointment::forSpecialist($specialist->id)
-            ->active()
-            ->overlapping($workStart, $workEnd)
-            ->orderBy('start_at')
-            ->get();
+        $open = Schedule::open($date);
+        $close = Schedule::close($date);
+        $step = Schedule::stepMinutes();
+        $busy = $this->busyAppointments($specialist, $date);
 
         $slots = [];
-        for ($start = $workStart->copy(); $start < $workEnd; $start->addMinutes($slotStep)) {
+        for ($start = $open->copy(); $start < $close; $start->addMinutes($step)) {
             $end = $start->copy()->addMinutes($service->duration_minutes);
 
-            if ($end > $workEnd) {
+            if ($end > $close) {
                 break;
             }
 
@@ -44,7 +39,7 @@ class SchedulingService
         return $slots;
     }
 
-    public function canSpecialistProvideService(Specialist $specialist, Service $service): bool
+    public function canProvide(Specialist $specialist, Service $service): bool
     {
         return $specialist->services()->whereKey($service->id)->exists();
     }
@@ -53,12 +48,12 @@ class SchedulingService
     {
         $end = $start->copy()->addMinutes($service->duration_minutes);
 
-        if (! $this->isWithinWorkingHours($start, $end)) {
-            throw new OutsideWorkingHoursException;
+        if ($start < Schedule::open($start) || $end > Schedule::close($end)) {
+            throw SchedulingException::outsideWorkingHours();
         }
 
-        if ($this->hasConflict($specialist, $start, $end)) {
-            throw new SlotNotAvailableException;
+        if (! $this->isFree($start, $end, $this->busyAppointments($specialist, $start))) {
+            throw SchedulingException::slotUnavailable();
         }
 
         return Appointment::create([
@@ -75,37 +70,17 @@ class SchedulingService
         $appointment->update(['canceled' => true]);
     }
 
-    private function isWithinWorkingHours(Carbon $start, Carbon $end): bool
-    {
-        return $start >= $this->workStart($start) && $end <= $this->workEnd($end);
-    }
-
-    private function hasConflict(Specialist $specialist, Carbon $start, Carbon $end): bool
+    private function busyAppointments(Specialist $specialist, Carbon $date): Collection
     {
         return Appointment::forSpecialist($specialist->id)
             ->active()
-            ->overlapping($start, $end)
-            ->exists();
+            ->where('start_at', '<', Schedule::close($date))
+            ->where('end_at', '>', Schedule::open($date))
+            ->get();
     }
 
     private function isFree(Carbon $start, Carbon $end, Collection $busy): bool
     {
-        foreach ($busy as $appointment) {
-            if ($start < $appointment->end_at && $end > $appointment->start_at) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function workStart(Carbon $date): Carbon
-    {
-        return Carbon::parse($date->toDateString().' '.config('salon.working_hours.start'));
-    }
-
-    private function workEnd(Carbon $date): Carbon
-    {
-        return Carbon::parse($date->toDateString().' '.config('salon.working_hours.end'));
+        return $busy->every(fn (Appointment $appointment) => $start >= $appointment->end_at || $end <= $appointment->start_at);
     }
 }

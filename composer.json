@@ -6,15 +6,13 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
-        "darkaonline/l5-swagger": "^10.1",
-        "laravel/framework": "^12.0",
-        "laravel/tinker": "^2.10.1"
+        "laravel/framework": "^12.0"
     },
     "require-dev": {
         "laravel/pint": "^1.24",
-        "mockery/mockery": "^1.6",
         "nunomaduro/collision": "^8.6",
-        "phpunit/phpunit": "^11.5.3"
+        "phpunit/phpunit": "^11.5.3",
+        "mockery/mockery": "^1.6"
     },
     "autoload": {
         "psr-4": {
@@ -32,9 +30,6 @@
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"
         ],
-        "post-update-cmd": [
-            "@php artisan vendor:publish --tag=laravel-assets --ansi --force"
-        ],
         "post-root-package-install": [
             "@php -r \"file_exists('.env') || copy('.env.example', '.env');\""
         ],
@@ -45,9 +40,6 @@
     },
     "config": {
         "optimize-autoloader": true,
-        "allow-plugins": {
-            "php-http/discovery": true
-        },
         "platform": {
             "php": "8.3.35"
         }
