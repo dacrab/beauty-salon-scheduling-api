@@ -3,7 +3,6 @@
 # local state such as a stray .env, vendor/, compiled views, or a sqlite file.
 .git
 .gitattributes
-.github
 .editorconfig
 .env
 .env.backup
@@ -15,17 +14,12 @@
 /node_modules
 /tests
 /phpunit.xml
-/Procfile
-/railway.json
 /docker-compose.yml
-/.trivyignore.yaml
 /README.md
-/TASK.md
 
 # Runtime state, all regenerated during the build.
 /storage/framework/cache/data/*
 /storage/framework/views/*
 /storage/logs/*
-/storage/api-docs/*.json
 /bootstrap/cache/*.php
 /database/*.sqlite*
